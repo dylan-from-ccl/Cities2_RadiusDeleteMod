@@ -45,8 +45,10 @@ namespace RadiusDelete
         private ComponentLookup<PlantData> m_PlantData;
         private ComponentLookup<Game.Objects.Transform> m_Transform;
         private ComponentLookup<Game.Net.Edge> m_EdgeLookup;
+        private ComponentLookup<Game.Net.Node> m_NodeLookup;
+        private ComponentLookup<Game.Net.Curve> m_CurveLookup;
         private BufferLookup<Game.Net.ConnectedEdge> m_ConnectedEdgesLookup;
-        private BufferLookup<Game.Objects.SubObject> m_SubObjectLookup;
+        private BufferLookup<Game.Areas.Node> m_AreaNodeLookup;
 
         // Tool settings: radius size and active filters (Surfaces are excluded by default)
         public float Radius = 30f;
@@ -72,8 +74,10 @@ namespace RadiusDelete
             m_PlantData = SystemAPI.GetComponentLookup<PlantData>(true);
             m_Transform = SystemAPI.GetComponentLookup<Game.Objects.Transform>(true);
             m_EdgeLookup = SystemAPI.GetComponentLookup<Game.Net.Edge>(true);
+            m_NodeLookup = SystemAPI.GetComponentLookup<Game.Net.Node>(true);
+            m_CurveLookup = SystemAPI.GetComponentLookup<Game.Net.Curve>(true);
             m_ConnectedEdgesLookup = SystemAPI.GetBufferLookup<Game.Net.ConnectedEdge>(true);
-            m_SubObjectLookup = SystemAPI.GetBufferLookup<Game.Objects.SubObject>(true);
+            m_AreaNodeLookup = SystemAPI.GetBufferLookup<Game.Areas.Node>(true);
 
             // Query for handling highlighted entities (cleanup)
             m_HighlightQuery = GetEntityQuery(ComponentType.ReadWrite<Game.Tools.Highlighted>());
@@ -127,8 +131,10 @@ namespace RadiusDelete
             m_PlantData.Update(this);
             m_Transform.Update(this);
             m_EdgeLookup.Update(this);
+            m_NodeLookup.Update(this);
+            m_CurveLookup.Update(this);
             m_ConnectedEdgesLookup.Update(this);
-            m_SubObjectLookup.Update(this);
+            m_AreaNodeLookup.Update(this);
 
             try
             {
@@ -283,61 +289,21 @@ namespace RadiusDelete
                         }
                     }
 
-                    // Apply the deletion components
+                    // Create normal tool definitions instead of mutating live simulation entities.
+                    // Current game systems consume these definitions and perform the complicated
+                    // ownership, network, upgrade, and sub-object cleanup in the correct order.
                     if (finalDeleteSet.Count() > 0)
                     {
-                        // Use buffer for safe deletion (prevents race conditions with simulation threads)
                         EntityCommandBuffer buffer = m_ToolOutputBarrier.CreateCommandBuffer();
                         var deleteArray = finalDeleteSet.ToNativeArray(Allocator.Temp);
 
                         for (int i = 0; i < deleteArray.Length; i++)
                         {
                             Entity currentEntity = deleteArray[i];
-
-                            // 1. Recursive Neighborhood Update & Orphaned Node Cleanup
-                            // If deleting an edge, check if its start/end nodes become orphaned (0 connections).
-                            // If not orphaned, mark neighbors as Updated to refresh geometry.
-                            if (m_EdgeLookup.TryGetComponent(currentEntity, out var edge))
-                            {
-                                // Check Start Node
-                                if (m_ConnectedEdgesLookup.TryGetBuffer(edge.m_Start, out var startEdges))
-                                {
-                                    if (startEdges.Length == 1 && startEdges[0].m_Edge == currentEntity)
-                                        buffer.AddComponent<Game.Common.Deleted>(edge.m_Start); // Orphaned Node cleanup
-                                    else
-                                        UpdateNeighbors(edge.m_Start, currentEntity, ref buffer);
-                                }
-
-                                // Check End Node
-                                if (m_ConnectedEdgesLookup.TryGetBuffer(edge.m_End, out var endEdges))
-                                {
-                                    if (endEdges.Length == 1 && endEdges[0].m_Edge == currentEntity)
-                                        buffer.AddComponent<Game.Common.Deleted>(edge.m_End); // Orphaned Node cleanup
-                                    else
-                                        UpdateNeighbors(edge.m_End, currentEntity, ref buffer);
-                                }
-                            }
-
-                            // 2. Sub-Object Deep Deletion (for Buildings/Extensions)
-                            // Ensures props/sub-buildings are removed immediately rather than lingering.
-                            if (m_SubObjectLookup.TryGetBuffer(currentEntity, out var subObjects))
-                            {
-                                foreach (var sub in subObjects)
-                                {
-                                    if (EntityManager.Exists(sub.m_SubObject))
-                                    {
-                                        buffer.AddComponent<Game.Common.Updated>(sub.m_SubObject);
-                                        buffer.AddComponent<Game.Common.BatchesUpdated>(sub.m_SubObject);
-                                        buffer.AddComponent<Game.Common.Deleted>(sub.m_SubObject);
-                                    }
-                                }
-                            }
-
-                            // 3. Final Deletion Tag
-                            buffer.AddComponent<Game.Common.Updated>(currentEntity);
-                            buffer.AddComponent<Game.Common.BatchesUpdated>(currentEntity);
-                            buffer.AddComponent<Game.Common.Deleted>(currentEntity);
+                            CreateDeleteDefinition(currentEntity, ref buffer);
                         }
+
+                        deleteArray.Dispose();
                     }
                 }
                 finally
@@ -352,26 +318,82 @@ namespace RadiusDelete
         }
 
         
-        // Helper to recursively update neighboring network segments to prevent visual ghosting
-        private void UpdateNeighbors(Entity node, Entity originalEdge, ref EntityCommandBuffer buffer)
+        /// <summary>
+        /// Creates the same definition shape used by the 1.6 bulldoze tool. The definition is a
+        /// short-lived request; it deliberately contains a snapshot of the original geometry so
+        /// the game's modification systems can update topology even after the source is removed.
+        /// </summary>
+        private void CreateDeleteDefinition(Entity original, ref EntityCommandBuffer buffer)
         {
-            if (m_ConnectedEdgesLookup.TryGetBuffer(node, out var connections))
+            // Selection and playback occur at different points in the frame. Never create a
+            // destructive request for an entity that has already left the simulation lifecycle.
+            if (!EntityManager.Exists(original) || EntityManager.HasComponent<Game.Common.Deleted>(original) ||
+                EntityManager.HasComponent<Game.Tools.Temp>(original))
             {
-                buffer.AddComponent<Game.Common.Updated>(node);
-                foreach (var connection in connections)
-                {
-                    if (connection.m_Edge != originalEdge && EntityManager.Exists(connection.m_Edge))
-                    {
-                        buffer.AddComponent<Game.Common.Updated>(connection.m_Edge);
-                        // Also update the far end of the neighbor edge to fully refresh the segment
-                        if (m_EdgeLookup.TryGetComponent(connection.m_Edge, out var neighborEdge))
-                        {
-                            buffer.AddComponent<Game.Common.Updated>(neighborEdge.m_Start);
-                            buffer.AddComponent<Game.Common.Updated>(neighborEdge.m_End);
-                        }
-                    }
-                }
+                return;
             }
+
+            Entity definition = buffer.CreateEntity();
+            CreationDefinition creation = new CreationDefinition
+            {
+                m_Original = original,
+                m_Flags = CreationFlags.Delete
+            };
+
+            if (m_EdgeLookup.TryGetComponent(original, out var edge) &&
+                m_CurveLookup.TryGetComponent(original, out var curve))
+            {
+                NetCourse course = default;
+                course.m_Curve = curve.m_Bezier;
+                course.m_Length = MathUtils.Length(course.m_Curve);
+                course.m_FixedIndex = -1;
+                course.m_StartPosition.m_Entity = edge.m_Start;
+                course.m_StartPosition.m_Position = course.m_Curve.a;
+                course.m_StartPosition.m_Rotation = NetUtils.GetNodeRotation(MathUtils.StartTangent(course.m_Curve));
+                course.m_StartPosition.m_CourseDelta = 0f;
+                course.m_EndPosition.m_Entity = edge.m_End;
+                course.m_EndPosition.m_Position = course.m_Curve.d;
+                course.m_EndPosition.m_Rotation = NetUtils.GetNodeRotation(MathUtils.EndTangent(course.m_Curve));
+                course.m_EndPosition.m_CourseDelta = 1f;
+                buffer.AddComponent(definition, course);
+            }
+            else if (m_NodeLookup.TryGetComponent(original, out var node))
+            {
+                NetCourse course = default;
+                course.m_Curve = new Bezier4x3(node.m_Position, node.m_Position, node.m_Position, node.m_Position);
+                course.m_Length = 0f;
+                course.m_FixedIndex = -1;
+                course.m_StartPosition.m_Entity = original;
+                course.m_StartPosition.m_Position = node.m_Position;
+                course.m_StartPosition.m_Rotation = node.m_Rotation;
+                course.m_EndPosition = course.m_StartPosition;
+                course.m_EndPosition.m_CourseDelta = 1f;
+                buffer.AddComponent(definition, course);
+            }
+            else if (m_Transform.TryGetComponent(original, out var transform))
+            {
+                // ObjectDefinition is required for buildings, vegetation, and props. Supplying the
+                // original world transform matches vanilla deletion definitions without attempting
+                // to delete owned children independently.
+                ObjectDefinition objectDefinition = new ObjectDefinition
+                {
+                    m_Position = transform.m_Position,
+                    m_Rotation = transform.m_Rotation,
+                    m_ParentMesh = -1,
+                    m_Probability = 100,
+                    m_PrefabSubIndex = -1
+                };
+                buffer.AddComponent(definition, objectDefinition);
+            }
+            else if (m_AreaNodeLookup.TryGetBuffer(original, out var areaNodes))
+            {
+                // Area deletion needs its polygon snapshot; copying it into the definition keeps
+                // surface processing inside the supported area modification pipeline.
+                buffer.AddBuffer<Game.Areas.Node>(definition).CopyFrom(areaNodes.AsNativeArray());
+            }
+
+            buffer.AddComponent(definition, creation);
+            buffer.AddComponent<Game.Common.Updated>(definition);
         }
 
         private bool IsTypeValid(Entity entity, DeleteFilters active, float surfaceHeight)
@@ -408,15 +430,9 @@ namespace RadiusDelete
             // Handle objects with an Owner (e.g., props or extensions attached to a building)
             if (EntityManager.HasComponent<Game.Common.Owner>(entity) && EntityManager.GetComponentData<Game.Common.Owner>(entity).m_Owner != Entity.Null)
             {
-                // Allow deleting Building Extensions or Service Upgrades individually if the Buildings filter is active.
-                // This specifically allows targeting "sub-buildings" without affecting the main parent building.
-                if ((active & DeleteFilters.Buildings) != 0 && 
-                    (EntityManager.HasComponent<Game.Buildings.Extension>(entity) || EntityManager.HasComponent<Game.Buildings.ServiceUpgrade>(entity)))
-                {
-                    return true;
-                }
-
-                // Protect other owned objects (like props or small decorative pieces) from being deleted individually.
+                // Owned extensions, upgrades, props, and sub-buildings must be removed through
+                // their parent's bulldoze definition. Creating an independent definition without
+                // the complete OwnerDefinition graph can leave the parent pointing at dead data.
                 return false;
             }
 
