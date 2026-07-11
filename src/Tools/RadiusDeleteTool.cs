@@ -131,6 +131,7 @@ namespace RadiusDelete
         {
             // Disable input action and clear highlights when tool deactivates
             if (applyAction != null) applyAction.shouldBeEnabled = false;
+            applyMode = ApplyMode.None;
             if (!m_HighlightQuery.IsEmptyIgnoreFilter)
             {
                 if (!m_HighlightNeedsBatchQuery.IsEmptyIgnoreFilter)
@@ -156,6 +157,11 @@ namespace RadiusDelete
         
         protected override JobHandle OnUpdate(JobHandle inputDeps)
         {
+            // Tool definition consumers only commit definitions while the active tool reports
+            // ApplyMode.Apply. Reset the one-frame signal before processing the current input;
+            // the pressed branch below raises it only when it queues a deletion batch.
+            applyMode = ApplyMode.None;
+
             // 1. STRUCTURAL CHANGES FIRST
             // Clear any lingering highlight components which moves entities in memory.
             if (!m_HighlightQuery.IsEmptyIgnoreFilter)
@@ -263,6 +269,7 @@ namespace RadiusDelete
                         if (!m_HasLastDeletePosition || math.distancesq(groundPos, m_LastDeletePosition) >= minimumTravel * minimumTravel)
                         {
                             inputDeps.Complete();
+                            applyMode = ApplyMode.Apply;
                             DeleteTargets(targets, groundPos, ActiveFilters);
                             m_LastDeletePosition = groundPos;
                             m_HasLastDeletePosition = true;
@@ -486,8 +493,9 @@ namespace RadiusDelete
                 return false;
             if (EntityManager.HasBuffer<Game.Areas.SubArea>(entity) && EntityManager.GetBuffer<Game.Areas.SubArea>(entity, true).Length > 0)
                 return false;
-            if (EntityManager.HasBuffer<Game.Objects.SubObject>(entity) && EntityManager.GetBuffer<Game.Objects.SubObject>(entity, true).Length > 0)
-                return false;
+            // A normal building's decorative and functional children are commonly represented by
+            // SubObject buffers. The supported building deletion pipeline owns their cleanup, so
+            // the parent must remain selectable; independently owned hits are still rejected below.
 
             // Special handling for Surfaces (Areas)
             // Only delete if manually placed (no owner) or modified by user (overridden)

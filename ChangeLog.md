@@ -1,3 +1,5 @@
+- Fixed radius deletion definitions remaining in preview mode instead of being applied.
+- Restored selection and deletion of ordinary buildings that contain subobjects.
 - Updated for Cities: Skylines II 1.6 and the current modding toolkit.
 - Replaced direct entity deletion with the supported bulldoze definition lifecycle.
 - Prevented duplicate highlight and deletion commands in overlapping radius selections.

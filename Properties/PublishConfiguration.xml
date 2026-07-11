@@ -32,9 +32,9 @@ Also check out my other mods, Better Transit View and Traffic Spy :)
 
 ## Compatibility
 
-Version 1.3.0 targets Cities: Skylines II 1.6 and must be rebuilt with the current official modding toolkit for later game versions.
+Version 1.3.1 targets Cities: Skylines II 1.6 and must be rebuilt with the current official modding toolkit for later game versions.
 
-For simulation safety, 1.3.0 leaves fixed network chains and compound entities with upgrades, attachments, subnets, subareas, or owned subobjects untouched. These structures require a complete multi-entity bulldoze graph and must not be partially removed by a radius operation.
+For simulation safety, 1.3.1 leaves fixed network chains and compound entities with upgrades, attachments, subnets, or subareas untouched. These structures require a complete multi-entity bulldoze graph and must not be partially removed by a radius operation. Ordinary buildings with game-managed subobjects remain supported.
 
 ## Validation checklist
 
@@ -64,7 +64,7 @@ Before publishing an update, test with an isolated playset and inspect `Player.l
     <ForumLink Value="https://forum.paradoxplaza.com/forum/threads/radius-delete-bulk-bulldoze.1900152/" />
 
     <!-- Version of the mod.  Copied from assembly Version. -->
-    <ModVersion Value="1.3.0" />
+    <ModVersion Value="1.3.1" />
 
     <!-- Recommended version of the base game to use the mod. -->
     <GameVersion Value="1.6.*" />
@@ -78,6 +78,8 @@ Before publishing an update, test with an isolated playset and inspect `Player.l
 
     <!-- Change log.  Copied from ChangeLog.md file.  Supports minimal markdown subset. -->
     <ChangeLog>
+- Fixed radius deletion definitions remaining in preview mode instead of being applied.
+- Restored selection and deletion of ordinary buildings that contain subobjects.
 - Updated for Cities: Skylines II 1.6 and the current modding toolkit.
 - Replaced direct entity deletion with the supported bulldoze definition lifecycle.
 - Prevented duplicate highlight and deletion commands in overlapping radius selections.
