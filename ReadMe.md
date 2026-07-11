@@ -10,3 +10,19 @@ A radius bulldoze tool with object type filters.
 Open the bulldoze tool and there will be a new radius option.
 
 Also check out my other mods, Better Transit View and Traffic Spy :)
+
+## Compatibility
+
+Version 1.3.0 targets Cities: Skylines II 1.6 and must be rebuilt with the current official modding toolkit for later game versions.
+
+For simulation safety, 1.3.0 leaves fixed network chains and compound entities with upgrades, attachments, subnets, subareas, or owned subobjects untouched. These structures require a complete multi-entity bulldoze graph and must not be partially removed by a radius operation.
+
+## Validation checklist
+
+Before publishing an update, test with an isolated playset and inspect `Player.log` after each group:
+
+- Each object filter alone and in mixed combinations.
+- Roads, intersections, bridges, adjacent segments, and nodes near the radius boundary.
+- Buildings with upgrades or extensions, plus user-created and overridden surfaces.
+- Repeated clicks, held dragging, maximum radius, and dense selections over 500 entities.
+- Switching tools, saving, reloading, and using both vanilla bulldoze and Better Bulldozer.

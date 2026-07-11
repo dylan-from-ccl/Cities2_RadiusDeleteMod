@@ -18,6 +18,8 @@ using UnityEngine;
 
 namespace RadiusDelete
 {
+    public struct RadiusDeleteHighlight : IComponentData { }
+
     [System.Flags]
     public enum DeleteFilters
     {
@@ -48,8 +50,11 @@ namespace RadiusDelete
         private ComponentLookup<Game.Net.Edge> m_EdgeLookup;
         private ComponentLookup<Game.Net.Node> m_NodeLookup;
         private ComponentLookup<Game.Net.Curve> m_CurveLookup;
-        private BufferLookup<Game.Net.ConnectedEdge> m_ConnectedEdgesLookup;
+        private ComponentLookup<Game.Net.Fixed> m_FixedLookup;
+        private ComponentLookup<Game.Objects.Elevation> m_ObjectElevationLookup;
+        private ComponentLookup<Game.Tools.LocalTransformCache> m_LocalTransformCacheLookup;
         private BufferLookup<Game.Areas.Node> m_AreaNodeLookup;
+        private BufferLookup<Game.Tools.LocalNodeCache> m_LocalNodeCacheLookup;
 
         // A held input action remains pressed for many simulation frames. Remember the last
         // processed point so a stationary click cannot enqueue identical deletion definitions.
@@ -57,8 +62,26 @@ namespace RadiusDelete
         private float3 m_LastDeletePosition;
 
         // Tool settings: radius size and active filters (Surfaces are excluded by default)
-        public float Radius = 30f;
-        public DeleteFilters ActiveFilters = DeleteFilters.All ^ DeleteFilters.Surfaces;
+        public float Radius { get; private set; } = 30f;
+        public DeleteFilters ActiveFilters { get; private set; } = DeleteFilters.All ^ DeleteFilters.Surfaces;
+
+        public void SetRadius(float radius)
+        {
+            // UI values cross a serialization boundary. Reject non-finite values before they can
+            // poison bounds calculations or native spatial-tree iteration.
+            if (!float.IsNaN(radius) && !float.IsInfinity(radius))
+                Radius = math.clamp(radius, 5f, 500f);
+        }
+
+        public void ToggleFilter(int filterFlag)
+        {
+            // Accept exactly one known flag. This prevents arbitrary integers from enabling
+            // undefined destructive behavior if a stale or third-party UI invokes the binding.
+            int knownMask = (int)DeleteFilters.All;
+            if (filterFlag <= 0 || (filterFlag & ~knownMask) != 0 || (filterFlag & (filterFlag - 1)) != 0) return;
+            DeleteFilters filter = (DeleteFilters)filterFlag;
+            ActiveFilters ^= filter;
+        }
         
         public override string toolID => "Bulldoze Tool";
 
@@ -82,14 +105,17 @@ namespace RadiusDelete
             m_EdgeLookup = SystemAPI.GetComponentLookup<Game.Net.Edge>(true);
             m_NodeLookup = SystemAPI.GetComponentLookup<Game.Net.Node>(true);
             m_CurveLookup = SystemAPI.GetComponentLookup<Game.Net.Curve>(true);
-            m_ConnectedEdgesLookup = SystemAPI.GetBufferLookup<Game.Net.ConnectedEdge>(true);
+            m_FixedLookup = SystemAPI.GetComponentLookup<Game.Net.Fixed>(true);
+            m_ObjectElevationLookup = SystemAPI.GetComponentLookup<Game.Objects.Elevation>(true);
+            m_LocalTransformCacheLookup = SystemAPI.GetComponentLookup<Game.Tools.LocalTransformCache>(true);
             m_AreaNodeLookup = SystemAPI.GetBufferLookup<Game.Areas.Node>(true);
+            m_LocalNodeCacheLookup = SystemAPI.GetBufferLookup<Game.Tools.LocalNodeCache>(true);
 
             // Query for handling highlighted entities (cleanup)
-            m_HighlightQuery = GetEntityQuery(ComponentType.ReadWrite<Game.Tools.Highlighted>());
+            m_HighlightQuery = GetEntityQuery(ComponentType.ReadOnly<RadiusDeleteHighlight>());
             m_HighlightNeedsBatchQuery = GetEntityQuery(new EntityQueryDesc
             {
-                All = new[] { ComponentType.ReadOnly<Game.Tools.Highlighted>() },
+                All = new[] { ComponentType.ReadOnly<Game.Tools.Highlighted>(), ComponentType.ReadOnly<RadiusDeleteHighlight>() },
                 None = new[] { ComponentType.ReadOnly<Game.Common.BatchesUpdated>() }
             });
         }
@@ -110,6 +136,7 @@ namespace RadiusDelete
                 if (!m_HighlightNeedsBatchQuery.IsEmptyIgnoreFilter)
                     EntityManager.AddComponent<Game.Common.BatchesUpdated>(m_HighlightNeedsBatchQuery);
                 EntityManager.RemoveComponent<Game.Tools.Highlighted>(m_HighlightQuery);
+                EntityManager.RemoveComponent<RadiusDeleteHighlight>(m_HighlightQuery);
             }
             m_HasLastDeletePosition = false;
         }
@@ -136,6 +163,7 @@ namespace RadiusDelete
                 if (!m_HighlightNeedsBatchQuery.IsEmptyIgnoreFilter)
                     EntityManager.AddComponent<Game.Common.BatchesUpdated>(m_HighlightNeedsBatchQuery);
                 EntityManager.RemoveComponent<Game.Tools.Highlighted>(m_HighlightQuery);
+                EntityManager.RemoveComponent<RadiusDeleteHighlight>(m_HighlightQuery);
             }
 
             // 2. REFRESH LOOKUPS AFTER STRUCTURAL CHANGES
@@ -148,8 +176,11 @@ namespace RadiusDelete
             m_EdgeLookup.Update(this);
             m_NodeLookup.Update(this);
             m_CurveLookup.Update(this);
-            m_ConnectedEdgesLookup.Update(this);
+            m_FixedLookup.Update(this);
+            m_ObjectElevationLookup.Update(this);
+            m_LocalTransformCacheLookup.Update(this);
             m_AreaNodeLookup.Update(this);
+            m_LocalNodeCacheLookup.Update(this);
 
             try
             {
@@ -183,27 +214,13 @@ namespace RadiusDelete
                     if (applyAction != null && !applyAction.IsPressed())
                     {
                         EntityCommandBuffer highlightBuffer = m_ToolOutputBarrier.CreateCommandBuffer();
-                        NativeParallelHashSet<Entity> highlightSet = new NativeParallelHashSet<Entity>(math.max(16, targets.Length * 8), Allocator.Temp);
+                        NativeParallelHashSet<Entity> highlightSet = new NativeParallelHashSet<Entity>(math.max(16, targets.Length), Allocator.Temp);
 
                         for (int i = 0; i < targets.Length; i++)
                         {
                             Entity entity = targets[i];
-                            if (IsTypeValid(entity, ActiveFilters, groundPos.y) && highlightSet.Add(entity))
-                            {
-                                // If the targeted entity is a node, highlight connected edges as they are included in deletion logic
-                                if (EntityManager.HasComponent<Game.Net.Node>(entity))
-                                {
-                                    if (m_ConnectedEdgesLookup.TryGetBuffer(entity, out var connections))
-                                    {
-                                        for (int j = 0; j < connections.Length; j++)
-                                        {
-                                            Entity edgeEntity = connections[j].m_Edge;
-                                            if (EntityManager.Exists(edgeEntity) && !EntityManager.HasComponent<Game.Common.Deleted>(edgeEntity))
-                                                highlightSet.Add(edgeEntity);
-                                        }
-                                    }
-                                }
-                            }
+                            if (IsTypeValid(entity, ActiveFilters, groundPos.y))
+                                AddWithGrowth(ref highlightSet, entity);
                         }
 
                         // Object and network search trees may return the same entity, and several
@@ -213,10 +230,16 @@ namespace RadiusDelete
                         for (int i = 0; i < highlights.Length; i++)
                         {
                             Entity entity = highlights[i];
+                            // Claim ownership only when this tool also creates the highlight. An
+                            // existing highlight belongs to another game system and must survive
+                            // our next-frame cleanup unchanged.
                             if (!EntityManager.HasComponent<Game.Tools.Highlighted>(entity))
+                            {
                                 highlightBuffer.AddComponent<Game.Tools.Highlighted>(entity);
-                            if (!EntityManager.HasComponent<Game.Common.BatchesUpdated>(entity))
-                                highlightBuffer.AddComponent<Game.Common.BatchesUpdated>(entity);
+                                highlightBuffer.AddComponent<RadiusDeleteHighlight>(entity);
+                                if (!EntityManager.HasComponent<Game.Common.BatchesUpdated>(entity))
+                                    highlightBuffer.AddComponent<Game.Common.BatchesUpdated>(entity);
+                            }
                         }
                         highlights.Dispose();
                         highlightSet.Dispose();
@@ -267,9 +290,7 @@ namespace RadiusDelete
 
         private void DeleteTargets(NativeList<Entity> rawResults, float3 center, DeleteFilters filters)
         {
-            // Connected edges can expand the selection beyond the raw spatial results. Size for
-            // dense junctions instead of relying on the previous hard-coded 500-entity ceiling.
-            NativeParallelHashSet<Entity> finalDeleteSet = new NativeParallelHashSet<Entity>(math.max(16, rawResults.Length * 8), Allocator.Temp);
+            NativeParallelHashSet<Entity> finalDeleteSet = new NativeParallelHashSet<Entity>(math.max(16, rawResults.Length), Allocator.Temp);
 
             try
             {
@@ -282,18 +303,9 @@ namespace RadiusDelete
 
                     if (IsTypeValid(entity, filters, center.y))
                     {
-                        finalDeleteSet.Add(entity);
-
-                        if (EntityManager.HasComponent<Game.Net.Node>(entity) &&
-                            m_ConnectedEdgesLookup.TryGetBuffer(entity, out var connections))
-                        {
-                            for (int j = 0; j < connections.Length; j++)
-                            {
-                                Entity edge = connections[j].m_Edge;
-                                if (EntityManager.Exists(edge) && !EntityManager.HasComponent<Game.Common.Deleted>(edge))
-                                    finalDeleteSet.Add(edge);
-                            }
-                        }
+                        // The net search already returns intersecting edges. Expanding every node
+                        // to all connected edges could delete underground or out-of-radius roads.
+                        AddWithGrowth(ref finalDeleteSet, entity);
                     }
                 }
 
@@ -320,6 +332,19 @@ namespace RadiusDelete
             }
         }
 
+        private static void AddWithGrowth(ref NativeParallelHashSet<Entity> set, Entity entity)
+        {
+            if (set.Add(entity) || set.Contains(entity)) return;
+
+            // Capacity is a correctness boundary for native hash sets, so grow and retry instead
+            // of silently dropping dense-map targets when the initial estimate is exhausted.
+            int current = math.max(1, set.Capacity);
+            int next = current <= int.MaxValue / 2 ? current * 2 : int.MaxValue;
+            if (next == current) return;
+            set.Capacity = next;
+            set.Add(entity);
+        }
+
         
         /// <summary>
         /// Creates the same definition shape used by the 1.6 bulldoze tool. The definition is a
@@ -336,6 +361,16 @@ namespace RadiusDelete
                 return;
             }
 
+            bool isEdge = m_EdgeLookup.HasComponent(original) && m_CurveLookup.HasComponent(original);
+            bool isNode = m_NodeLookup.HasComponent(original);
+            bool isObject = m_Transform.HasComponent(original);
+            bool isArea = m_AreaNodeLookup.HasBuffer(original);
+            if (!isEdge && !isNode && !isObject && !isArea)
+            {
+                RadiusDeleteMod.Log.Warn($"Skipped unsupported delete target {original} without a valid definition payload.");
+                return;
+            }
+
             Entity definition = buffer.CreateEntity();
             CreationDefinition creation = new CreationDefinition
             {
@@ -343,13 +378,13 @@ namespace RadiusDelete
                 m_Flags = CreationFlags.Delete
             };
 
-            if (m_EdgeLookup.TryGetComponent(original, out var edge) &&
+            if (isEdge && m_EdgeLookup.TryGetComponent(original, out var edge) &&
                 m_CurveLookup.TryGetComponent(original, out var curve))
             {
                 NetCourse course = default;
                 course.m_Curve = curve.m_Bezier;
                 course.m_Length = MathUtils.Length(course.m_Curve);
-                course.m_FixedIndex = -1;
+                course.m_FixedIndex = m_FixedLookup.TryGetComponent(original, out var fixedData) ? fixedData.m_Index : -1;
                 course.m_StartPosition.m_Entity = edge.m_Start;
                 course.m_StartPosition.m_Position = course.m_Curve.a;
                 course.m_StartPosition.m_Rotation = NetUtils.GetNodeRotation(MathUtils.StartTangent(course.m_Curve));
@@ -360,7 +395,7 @@ namespace RadiusDelete
                 course.m_EndPosition.m_CourseDelta = 1f;
                 buffer.AddComponent(definition, course);
             }
-            else if (m_NodeLookup.TryGetComponent(original, out var node))
+            else if (isNode && m_NodeLookup.TryGetComponent(original, out var node))
             {
                 NetCourse course = default;
                 course.m_Curve = new Bezier4x3(node.m_Position, node.m_Position, node.m_Position, node.m_Position);
@@ -373,7 +408,7 @@ namespace RadiusDelete
                 course.m_EndPosition.m_CourseDelta = 1f;
                 buffer.AddComponent(definition, course);
             }
-            else if (m_Transform.TryGetComponent(original, out var transform))
+            else if (isObject && m_Transform.TryGetComponent(original, out var transform))
             {
                 // ObjectDefinition is required for buildings, vegetation, and props. Supplying the
                 // original world transform matches vanilla deletion definitions without attempting
@@ -382,17 +417,35 @@ namespace RadiusDelete
                 {
                     m_Position = transform.m_Position,
                     m_Rotation = transform.m_Rotation,
+                    m_LocalPosition = transform.m_Position,
+                    m_LocalRotation = transform.m_Rotation,
                     m_ParentMesh = -1,
                     m_Probability = 100,
                     m_PrefabSubIndex = -1
                 };
+                if (m_ObjectElevationLookup.TryGetComponent(original, out var elevation))
+                {
+                    objectDefinition.m_Elevation = elevation.m_Elevation;
+                    objectDefinition.m_ParentMesh = ObjectUtils.GetSubParentMesh(elevation.m_Flags);
+                }
+                if (m_LocalTransformCacheLookup.TryGetComponent(original, out var localTransform))
+                {
+                    objectDefinition.m_LocalPosition = localTransform.m_Position;
+                    objectDefinition.m_LocalRotation = localTransform.m_Rotation;
+                    objectDefinition.m_ParentMesh = localTransform.m_ParentMesh;
+                    objectDefinition.m_GroupIndex = localTransform.m_GroupIndex;
+                    objectDefinition.m_Probability = localTransform.m_Probability;
+                    objectDefinition.m_PrefabSubIndex = localTransform.m_PrefabSubIndex;
+                }
                 buffer.AddComponent(definition, objectDefinition);
             }
-            else if (m_AreaNodeLookup.TryGetBuffer(original, out var areaNodes))
+            else if (isArea && m_AreaNodeLookup.TryGetBuffer(original, out var areaNodes))
             {
                 // Area deletion needs its polygon snapshot; copying it into the definition keeps
                 // surface processing inside the supported area modification pipeline.
                 buffer.AddBuffer<Game.Areas.Node>(definition).CopyFrom(areaNodes.AsNativeArray());
+                if (m_LocalNodeCacheLookup.TryGetBuffer(original, out var cachedNodes))
+                    buffer.AddBuffer<Game.Tools.LocalNodeCache>(definition).CopyFrom(cachedNodes.AsNativeArray());
             }
 
             buffer.AddComponent(definition, creation);
@@ -419,6 +472,23 @@ namespace RadiusDelete
 
             if (EntityManager.HasComponent<Game.Objects.Marker>(entity)) return false;
 
+            // Fixed network chains and compound ownership graphs require vanilla's recursive
+            // multi-definition expansion. A partial root request can leave live references to a
+            // removed entity, so this compatibility release deliberately leaves them untouched.
+            if (EntityManager.HasComponent<Game.Net.Node>(entity) ||
+                EntityManager.HasComponent<Game.Net.Fixed>(entity) ||
+                EntityManager.HasComponent<Game.Objects.Attached>(entity) ||
+                EntityManager.HasComponent<Game.Objects.Attachment>(entity))
+                return false;
+            if (EntityManager.HasBuffer<Game.Buildings.InstalledUpgrade>(entity) && EntityManager.GetBuffer<Game.Buildings.InstalledUpgrade>(entity, true).Length > 0)
+                return false;
+            if (EntityManager.HasBuffer<Game.Net.SubNet>(entity) && EntityManager.GetBuffer<Game.Net.SubNet>(entity, true).Length > 0)
+                return false;
+            if (EntityManager.HasBuffer<Game.Areas.SubArea>(entity) && EntityManager.GetBuffer<Game.Areas.SubArea>(entity, true).Length > 0)
+                return false;
+            if (EntityManager.HasBuffer<Game.Objects.SubObject>(entity) && EntityManager.GetBuffer<Game.Objects.SubObject>(entity, true).Length > 0)
+                return false;
+
             // Special handling for Surfaces (Areas)
             // Only delete if manually placed (no owner) or modified by user (overridden)
             if (EntityManager.HasComponent<Game.Areas.Surface>(entity))
@@ -441,6 +511,7 @@ namespace RadiusDelete
 
             if (!EntityManager.HasComponent<PrefabRef>(entity)) return false;
             Entity prefab = EntityManager.GetComponentData<PrefabRef>(entity).m_Prefab;
+            if (prefab == Entity.Null || !EntityManager.Exists(prefab)) return false;
 
             // Check against the ActiveFilters bitmask
             if (EntityManager.HasComponent<BuildingData>(prefab)) 

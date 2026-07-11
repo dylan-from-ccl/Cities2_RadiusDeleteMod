@@ -26,6 +26,22 @@ A radius bulldoze tool with object type filters.
 Open the bulldoze tool and there will be a new radius option.
 
 Also check out my other mods, Better Transit View and Traffic Spy :)
+
+## Compatibility
+
+Version 1.3.0 targets Cities: Skylines II 1.6 and must be rebuilt with the current official modding toolkit for later game versions.
+
+For simulation safety, 1.3.0 leaves fixed network chains and compound entities with upgrades, attachments, subnets, subareas, or owned subobjects untouched. These structures require a complete multi-entity bulldoze graph and must not be partially removed by a radius operation.
+
+## Validation checklist
+
+Before publishing an update, test with an isolated playset and inspect `Player.log` after each group:
+
+- Each object filter alone and in mixed combinations.
+- Roads, intersections, bridges, adjacent segments, and nodes near the radius boundary.
+- Buildings with upgrades or extensions, plus user-created and overridden surfaces.
+- Repeated clicks, held dragging, maximum radius, and dense selections over 500 entities.
+- Switching tools, saving, reloading, and using both vanilla bulldoze and Better Bulldozer.
 </LongDescription>
 
     <!-- Thumbnail. -->
@@ -45,10 +61,10 @@ Also check out my other mods, Better Transit View and Traffic Spy :)
     <ForumLink Value="https://forum.paradoxplaza.com/forum/threads/radius-delete-bulk-bulldoze.1900152/" />
 
     <!-- Version of the mod.  Copied from assembly Version. -->
-    <ModVersion Value="1.2.3" />
+    <ModVersion Value="1.3.0" />
 
     <!-- Recommended version of the base game to use the mod. -->
-    <GameVersion Value="1.5.*" />
+    <GameVersion Value="1.6.*" />
 
     <!-- Dependency for the mod.  Can be set multiple times. -->
     <Dependency Id="" />
@@ -59,12 +75,16 @@ Also check out my other mods, Better Transit View and Traffic Spy :)
 
     <!-- Change log.  Copied from ChangeLog.md file.  Supports minimal markdown subset. -->
     <ChangeLog>
-- Fixed a rare focus error.
+- Updated for Cities: Skylines II 1.6 and the current modding toolkit.
+- Replaced direct entity deletion with the supported bulldoze definition lifecycle.
+- Prevented duplicate highlight and deletion commands in overlapping radius selections.
+- Improved held-click, dense-map, and UI update performance.
+- Protected fixed networks and compound ownership graphs from unsafe partial deletion.
 </ChangeLog>
 
     <!-- External links.  Can be set multiple times. -->
     <!-- Supported types are discord, github, youtube, twitch, x, paypal, patreon, buymeacoffee, kofi, crowdin, gitlab, gofundme. -->
-    <ExternalLink Type="github" Url="https://github.com/kurupted/Cities2_RadiusDeleteMod" />
+    <ExternalLink Type="github" Url="https://github.com/dylan-from-ccl/Cities2_RadiusDeleteMod" />
 
     <!-- Access Control Level.  Supported values: Public, Private, Unlisted -->
     <AccessLevel Value="Public" />

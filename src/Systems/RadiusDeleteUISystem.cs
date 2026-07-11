@@ -61,18 +61,13 @@ namespace RadiusDelete
 
         private void SetRadius(float radius)
         {
-            m_RadiusDeleteTool.Radius = Mathf.Clamp(radius, 5f, 500f);
+            m_RadiusDeleteTool.SetRadius(radius);
             m_RadiusBinding.Update(m_RadiusDeleteTool.Radius);
         }
 
         private void SetFilter(int filterFlag)
         {
-            var filter = (DeleteFilters)filterFlag;
-            if ((m_RadiusDeleteTool.ActiveFilters & filter) == filter)
-                m_RadiusDeleteTool.ActiveFilters &= ~filter;
-            else
-                m_RadiusDeleteTool.ActiveFilters |= filter;
-
+            m_RadiusDeleteTool.ToggleFilter(filterFlag);
             m_FiltersBinding.Update((int)m_RadiusDeleteTool.ActiveFilters);
         }
 
