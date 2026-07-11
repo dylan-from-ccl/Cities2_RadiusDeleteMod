@@ -1,4 +1,7 @@
 # Radius Delete: Bulk Bulldoze
+
+> **AI-GENERATED SOFTWARE DISCLAIMER:** This fork and its Cities: Skylines II 1.6 compatibility changes were generated with AI assistance. Review the source, back up important saves, and test in an isolated playset before using it on a city you care about.
+
 A radius bulldoze tool with object type filters.
 
 ## Features:

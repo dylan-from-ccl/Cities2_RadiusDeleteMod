@@ -6,7 +6,6 @@ These guidelines apply to every change in this repository.
 
 - Comment non-obvious game lifecycle, ECS safety, job dependency, and UI integration decisions heavily. Comments should explain why a constraint exists, not restate syntax.
 - Keep changes focused and preserve the existing public behavior unless a compatibility or safety fix requires otherwise.
-- Do not include references to automated code-generation tools or assistants in source code, branch names, commit messages, release notes, or other user-facing material.
 
 ## Research and compatibility
 
