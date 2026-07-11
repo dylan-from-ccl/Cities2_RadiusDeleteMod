@@ -1,1 +1,5 @@
-- Fixed a rare focus error.
+- Updated for Cities: Skylines II 1.6 and the current modding toolkit.
+- Replaced direct entity deletion with the supported bulldoze definition lifecycle.
+- Prevented duplicate highlight and deletion commands in overlapping radius selections.
+- Improved held-click, dense-map, and UI update performance.
+- Protected fixed networks and compound ownership graphs from unsafe partial deletion.

@@ -19,6 +19,7 @@ namespace RadiusDelete
         private ValueBinding<float> m_RadiusBinding;
         private ValueBinding<int> m_FiltersBinding;
         private ValueBinding<int> m_ActiveToolState; 
+        private int m_LastToolState = -1;
 
         protected override void OnCreate()
         {
@@ -60,18 +61,13 @@ namespace RadiusDelete
 
         private void SetRadius(float radius)
         {
-            m_RadiusDeleteTool.Radius = Mathf.Clamp(radius, 5f, 500f);
+            m_RadiusDeleteTool.SetRadius(radius);
             m_RadiusBinding.Update(m_RadiusDeleteTool.Radius);
         }
 
         private void SetFilter(int filterFlag)
         {
-            var filter = (DeleteFilters)filterFlag;
-            if ((m_RadiusDeleteTool.ActiveFilters & filter) == filter)
-                m_RadiusDeleteTool.ActiveFilters &= ~filter;
-            else
-                m_RadiusDeleteTool.ActiveFilters |= filter;
-
+            m_RadiusDeleteTool.ToggleFilter(filterFlag);
             m_FiltersBinding.Update((int)m_RadiusDeleteTool.ActiveFilters);
         }
 
@@ -89,7 +85,7 @@ namespace RadiusDelete
                     state = 1;
                 }
             }
-            m_ActiveToolState.Update(state);
+            PublishToolState(state);
         }
 
 
@@ -107,6 +103,15 @@ namespace RadiusDelete
                     state = 1; // Vanilla or other Bulldoze mods
                 }
             }
+            PublishToolState(state);
+        }
+
+        private void PublishToolState(int state)
+        {
+            // UIUpdate runs continuously. Avoid sending an unchanged binding over the UI bridge
+            // every frame; tool changes are rare compared with the update frequency.
+            if (state == m_LastToolState) return;
+            m_LastToolState = state;
             m_ActiveToolState.Update(state);
         }
         
