@@ -496,6 +496,10 @@ namespace RadiusDelete
             // A normal building's decorative and functional children are commonly represented by
             // SubObject buffers. The supported building deletion pipeline owns their cleanup, so
             // the parent must remain selectable; independently owned hits are still rejected below.
+            if (EntityManager.HasBuffer<Game.Objects.SubObject>(entity) &&
+                EntityManager.GetBuffer<Game.Objects.SubObject>(entity, true).Length > 0 &&
+                !EntityManager.HasComponent<Game.Buildings.Building>(entity))
+                return false;
 
             // Special handling for Surfaces (Areas)
             // Only delete if manually placed (no owner) or modified by user (overridden)
