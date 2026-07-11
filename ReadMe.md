@@ -16,9 +16,9 @@ Also check out my other mods, Better Transit View and Traffic Spy :)
 
 ## Compatibility
 
-Version 1.3.0 targets Cities: Skylines II 1.6 and must be rebuilt with the current official modding toolkit for later game versions.
+Version 1.3.1 targets Cities: Skylines II 1.6 and must be rebuilt with the current official modding toolkit for later game versions.
 
-For simulation safety, 1.3.0 leaves fixed network chains and compound entities with upgrades, attachments, subnets, subareas, or owned subobjects untouched. These structures require a complete multi-entity bulldoze graph and must not be partially removed by a radius operation.
+For simulation safety, 1.3.1 leaves fixed network chains and compound entities with upgrades, attachments, subnets, or subareas untouched. These structures require a complete multi-entity bulldoze graph and must not be partially removed by a radius operation. Ordinary buildings with game-managed subobjects remain supported.
 
 ## Validation checklist
 
